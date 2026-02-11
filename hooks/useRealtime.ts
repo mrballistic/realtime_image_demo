@@ -13,6 +13,7 @@ type EventHandler = (data: RealtimeEvent) => void;
 interface UseRealtimeResult {
   isConnected: boolean;
   connectionState: RTCPeerConnectionState;
+  maxDataChannelMessageSize: number | null;
   send: (event: RealtimeEvent) => void;
   on: (type: string, handler: EventHandler) => void;
   off: (type: string, handler: EventHandler) => void;
@@ -31,6 +32,7 @@ export function useRealtime(): UseRealtimeResult {
   const [connectionState, setConnectionState] =
     useState<RTCPeerConnectionState>('new');
   const [isMicActive, setIsMicActive] = useState(false);
+  const [maxDataChannelMessageSize, setMaxDataChannelMessageSize] = useState<number | null>(null);
 
   const eventHandlers = useRef<Map<string, Set<EventHandler>>>(new Map());
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -73,7 +75,22 @@ export function useRealtime(): UseRealtimeResult {
     (event: RealtimeEvent) => {
       if (dataChannel?.readyState === 'open') {
         try {
-          dataChannel.send(JSON.stringify(event));
+          const payload = JSON.stringify(event);
+          if (
+            typeof maxDataChannelMessageSize === 'number' &&
+            Number.isFinite(maxDataChannelMessageSize)
+          ) {
+            const payloadBytes = new TextEncoder().encode(payload).length;
+            if (payloadBytes > maxDataChannelMessageSize) {
+              console.warn('DataChannel message too large, skipping send', {
+                payloadBytes,
+                maxDataChannelMessageSize,
+                type: event.type,
+              });
+              return;
+            }
+          }
+          dataChannel.send(payload);
         } catch (error) {
           console.error('Failed to send event:', error);
         }
@@ -81,7 +98,7 @@ export function useRealtime(): UseRealtimeResult {
         console.warn('DataChannel not ready, cannot send event:', event.type);
       }
     },
-    [dataChannel]
+    [dataChannel, maxDataChannelMessageSize]
   );
 
   // Microphone control
@@ -243,6 +260,13 @@ export function useRealtime(): UseRealtimeResult {
 
           if (peerConnection.connectionState === 'connected') {
             console.log('WebRTC connection established');
+            if (
+              typeof peerConnection.sctp?.maxMessageSize === 'number' &&
+              Number.isFinite(peerConnection.sctp.maxMessageSize)
+            ) {
+              setMaxDataChannelMessageSize(peerConnection.sctp.maxMessageSize);
+              console.log('SCTP max message size:', peerConnection.sctp.maxMessageSize);
+            }
           } else if (peerConnection.connectionState === 'failed') {
             console.error('WebRTC connection failed');
           }
@@ -465,6 +489,7 @@ export function useRealtime(): UseRealtimeResult {
   return {
     isConnected,
     connectionState,
+    maxDataChannelMessageSize,
     send,
     on,
     off,

@@ -16,7 +16,7 @@ import ScreenShareIcon from '@mui/icons-material/ScreenShare';
 import StopScreenShareIcon from '@mui/icons-material/StopScreenShare';
 import { useRealtime } from '@/hooks/useRealtime';
 import { useEffect, useState, forwardRef, useImperativeHandle } from 'react';
-import { captureScreenshot, optimizeImage } from '@/lib/screenshot';
+import { captureScreenshot, optimizeImage, estimateDataUrlBytes } from '@/lib/screenshot';
 
 interface Event {
   type: string;
@@ -38,6 +38,7 @@ export const ControlPane = forwardRef<ControlPaneRef, ControlPaneProps>(
   const {
     isConnected,
     connectionState,
+    maxDataChannelMessageSize,
     isMicActive,
     startMic,
     stopMic,
@@ -140,8 +141,17 @@ export const ControlPane = forwardRef<ControlPaneRef, ControlPaneProps>(
         screenshot = await captureScreenshot();
       }
       
-      // Optimize image size
-      const optimizedImage = await optimizeImage(screenshot);
+      // Optimize image size to fit DataChannel limits
+      const maxMessageSize = maxDataChannelMessageSize ?? 64 * 1024;
+      const maxImageBytes = Math.max(32 * 1024, Math.floor(maxMessageSize * 0.6));
+      const optimizedImage = await optimizeImage(screenshot, maxImageBytes);
+
+      if (estimateDataUrlBytes(optimizedImage) > maxImageBytes) {
+        setNotification(
+          'Screenshot too large to send over realtime channel. Try sharing a smaller window.'
+        );
+        return;
+      }
 
       // Send to OpenAI via conversation.item.create
       send({

@@ -75,6 +75,13 @@ export async function captureScreenshot(): Promise<string> {
  * Optimize image size if it exceeds maxSize
  * Reduces quality or dimensions to fit within limit
  */
+export function estimateDataUrlBytes(dataUrl: string): number {
+  const commaIndex = dataUrl.indexOf(',');
+  const base64 = commaIndex >= 0 ? dataUrl.slice(commaIndex + 1) : dataUrl;
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return Math.floor((base64.length * 3) / 4) - padding;
+}
+
 export async function optimizeImage(
   dataUrl: string,
   maxSize: number = 1.5 * 1024 * 1024 // 1.5MB default
@@ -86,11 +93,9 @@ export async function optimizeImage(
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d')!;
 
-      // Calculate dimensions to fit within size limit
       let { width, height } = img;
       let quality = 0.8;
 
-      // Scale down if too large
       const maxDimension = 1280;
       if (width > maxDimension || height > maxDimension) {
         const scale = Math.min(maxDimension / width, maxDimension / height);
@@ -98,16 +103,28 @@ export async function optimizeImage(
         height *= scale;
       }
 
-      canvas.width = width;
-      canvas.height = height;
-      ctx.drawImage(img, 0, 0, width, height);
+      const render = () => {
+        canvas.width = Math.max(1, Math.round(width));
+        canvas.height = Math.max(1, Math.round(height));
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', quality);
+      };
 
-      // Try different quality levels to meet size constraint
-      let result = canvas.toDataURL('image/jpeg', quality);
+      let result = render();
+      let size = estimateDataUrlBytes(result);
 
-      while (result.length > maxSize && quality > 0.1) {
-        quality -= 0.1;
-        result = canvas.toDataURL('image/jpeg', quality);
+      while (size > maxSize && quality > 0.1) {
+        quality = Math.max(0.1, Number((quality - 0.1).toFixed(1)));
+        result = render();
+        size = estimateDataUrlBytes(result);
+      }
+
+      while (size > maxSize && (width > 320 || height > 320)) {
+        width *= 0.85;
+        height *= 0.85;
+        quality = Math.min(0.7, quality);
+        result = render();
+        size = estimateDataUrlBytes(result);
       }
 
       resolve(result);
