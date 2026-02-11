@@ -124,8 +124,13 @@ GET /api/unsplash?query=nature
 {
   type: "session.update",
   session: {
+    type: "realtime",
     instructions: "Be concise...",
-    output_modalities: ["text", "audio"]
+    output_modalities: ["audio"],
+    audio: {
+      input: { format: { type: "audio/pcm", rate: 24000 } },
+      output: { voice: "alloy" }
+    }
   }
 }
 
@@ -146,10 +151,7 @@ GET /api/unsplash?query=nature
 
 // Request response with audio
 {
-  type: "response.create",
-  response: { 
-    modalities: ["text", "audio"]
-  }
+  type: "response.create"
 }
 
 // Cancel active response (with check)
@@ -179,7 +181,7 @@ GET /api/unsplash?query=nature
 
 // Streaming audio response
 {
-  type: "response.audio.delta",
+  type: "response.output_audio.delta",
   delta: "base64_audio_data..."
   // Played via remote audio track
 }

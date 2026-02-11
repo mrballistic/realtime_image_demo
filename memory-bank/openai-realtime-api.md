@@ -22,7 +22,7 @@ await pc.setLocalDescription(offer)
 // 2. Exchange with OpenAI via server proxy
 const response = await fetch('/api/realtime/session', {
   method: 'POST',
-  headers: { 'Content-Type': 'text/plain' },
+  headers: { 'Content-Type': 'application/sdp' },
   body: offer.sdp
 })
 const answerSDP = await response.text()
@@ -38,17 +38,21 @@ const dataChannel = pc.createDataChannel('oai-events', { ordered: true })
 export async function POST(request: Request) {
   const offerSDP = await request.text()
   
-  const response = await fetch(
-    'https://api.openai.com/v1/realtime?model=gpt-realtime',
-    {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`,
-        'Content-Type': 'application/sdp'
-      },
-      body: offerSDP
-    }
-  )
+  const formData = new FormData()
+  formData.set('sdp', offerSDP)
+  formData.set('session', JSON.stringify({
+    type: 'realtime',
+    model: 'gpt-realtime',
+    audio: { output: { voice: 'verse' } }
+  }))
+
+  const response = await fetch('https://api.openai.com/v1/realtime/calls', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`
+    },
+    body: formData
+  })
   
   const answerSDP = await response.text()
   return new Response(answerSDP, {
@@ -62,36 +66,40 @@ export async function POST(request: Request) {
 // Not recommended for browser due to token security
 const ws = new WebSocket('wss://api.openai.com/v1/realtime?model=gpt-realtime', {
   headers: {
-    'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`,
-    'OpenAI-Beta': 'realtime=v1'
+    'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`
   }
 })
 ```
 
 ## Session Configuration
 
-### Session Update Event (CORRECT FORMAT)
+### Session Update Event (Current Format)
 ```typescript
 // Send this after DataChannel opens
 {
   type: "session.update",
   session: {
-    modalities: ["audio", "text"],  // ⚠️ ORDER MATTERS! Audio first for voice responses
+    type: "realtime",
     instructions: "You are a helpful assistant. Be concise and friendly.",
-    voice: "verse",  // Options: alloy, ash, ballad, coral, echo, sage, shimmer, verse
-    input_audio_format: "pcm16",  // or "g711_ulaw", "g711_alaw"
-    output_audio_format: "pcm16",
-    input_audio_transcription: {
-      model: "whisper-1"
+    output_modalities: ["audio"],  // Use ["text"] for text-only responses
+    audio: {
+      input: {
+        format: { type: "audio/pcm", rate: 24000 },
+        transcription: { model: "whisper-1" },
+        turn_detection: {
+          type: "server_vad",  // Server Voice Activity Detection
+          threshold: 0.5,
+          prefix_padding_ms: 300,
+          silence_duration_ms: 500,
+          create_response: true
+        }
+      },
+      output: {
+        format: { type: "audio/pcm", rate: 24000 },
+        voice: "verse"  // Options: alloy, ash, ballad, coral, echo, sage, shimmer, verse
+      }
     },
-    turn_detection: {
-      type: "server_vad",  // Server Voice Activity Detection
-      threshold: 0.5,
-      prefix_padding_ms: 300,
-      silence_duration_ms: 500
-    },
-    temperature: 0.8,
-    max_response_output_tokens: "inf"  // or integer
+    max_output_tokens: "inf"  // or integer
   }
 }
 
@@ -100,29 +108,30 @@ const ws = new WebSocket('wss://api.openai.com/v1/realtime?model=gpt-realtime', 
 { type: "session.updated", session: {...} }
 ```
 
-**CRITICAL**: The order of modalities array matters! Put `"audio"` first if you want audio responses by default. If `"text"` is first, responses may only contain text even with VAD-triggered responses.
+**Note**: `output_modalities` must be a single-element array. Supported values are `["audio"]` or `["text"]`.
 
 ### Common Configuration Issues
 ```typescript
-// ❌ WRONG - These parameters don't exist in gpt-realtime
-{
-  session: {
-    output_modalities: [...],  // Wrong! Use 'modalities'
-    audio: {  // Wrong! Flat structure only
-      input: {...},
-      output: {...}
-    }
-  }
-}
-
-// ✅ CORRECT - Flat structure
+// ❌ LEGACY - Beta-era fields (no longer supported)
 {
   session: {
     modalities: ["text", "audio"],
     voice: "verse",
     input_audio_format: "pcm16",
     output_audio_format: "pcm16",
+    input_audio_transcription: { model: "whisper-1" },
     turn_detection: { type: "server_vad", ... }
+  }
+}
+
+// ✅ CORRECT - Use output_modalities + audio input/output objects
+{
+  session: {
+    output_modalities: ["audio"],
+    audio: {
+      input: { format: { type: "audio/pcm", rate: 24000 } },
+      output: { voice: "verse" }
+    }
   }
 }
 ```
@@ -179,14 +188,6 @@ const ws = new WebSocket('wss://api.openai.com/v1/realtime?model=gpt-realtime', 
   type: "response.create"
 }
 
-// ❌ WRONG - response.output_modalities doesn't exist
-{
-  type: "response.create",
-  response: {
-    output_modalities: ["text"]  // This parameter is invalid!
-  }
-}
-
 // Cancel ongoing response
 {
   type: "response.cancel"
@@ -202,32 +203,32 @@ const ws = new WebSocket('wss://api.openai.com/v1/realtime?model=gpt-realtime', 
 
 // Text output
 {
-  type: "response.text.delta",
+  type: "response.output_text.delta",
   response_id: "resp_001",
   item_id: "msg_001",
   output_index: 0,
   content_index: 0,
   delta: "I can see a screenshot..."
 }
-{ type: "response.text.done", text: "..." }
+{ type: "response.output_text.done", text: "..." }
 
 // Audio output
 {
-  type: "response.audio.delta",
+  type: "response.output_audio.delta",
   response_id: "resp_001",
   item_id: "msg_001", 
   output_index: 0,
   content_index: 0,
   delta: "<<BASE64_PCM>>"
 }
-{ type: "response.audio.done" }
+{ type: "response.output_audio.done" }
 
 // Audio transcript
 {
-  type: "response.audio_transcript.delta",
+  type: "response.output_audio_transcript.delta",
   delta: "Hello, how can I help you?"
 }
-{ type: "response.audio_transcript.done", transcript: "..." }
+{ type: "response.output_audio_transcript.done", transcript: "..." }
 
 // Completion
 { 
@@ -263,7 +264,7 @@ await sender.replaceTrack(audioTrack)  // Use replaceTrack, not addTrack!
 
 // 3. Response is automatically triggered by server_vad
 { type: "response.created" }
-{ type: "response.audio.delta", delta: "<<BASE64>>" }
+{ type: "response.output_audio.delta", delta: "<<BASE64>>" }
 { type: "response.done" }
 ```
 
@@ -374,12 +375,18 @@ dataChannel.onopen = () => {
   dataChannel.send(JSON.stringify({
     type: 'session.update',
     session: {
-      modalities: ['text', 'audio'],
       instructions: '...',
-      voice: 'verse',
-      input_audio_format: 'pcm16',
-      output_audio_format: 'pcm16',
-      turn_detection: { type: 'server_vad', ... }
+      output_modalities: ['audio'],
+      audio: {
+        input: {
+          format: { type: 'audio/pcm', rate: 24000 },
+          turn_detection: { type: 'server_vad', ... }
+        },
+        output: {
+          format: { type: 'audio/pcm', rate: 24000 },
+          voice: 'verse'
+        }
+      }
     }
   }))
 }
@@ -454,8 +461,8 @@ pc.oniceconnectionstatechange = () => {
   error: {
     type: "unknown_parameter",
     code: "unknown_parameter", 
-    message: "Unknown parameter: 'session.output_modalities'.",
-    param: "session.output_modalities"
+    message: "Unknown parameter: 'session.modalities'.",
+    param: "session.modalities"
   }
 }
 
@@ -620,7 +627,13 @@ dataChannel.onopen = () => {
   // Send session config as first message
   send({
     type: 'session.update',
-    session: { modalities: ['text', 'audio'], ... }
+    session: {
+      output_modalities: ['audio'],
+      audio: {
+        input: { format: { type: 'audio/pcm', rate: 24000 } },
+        output: { voice: 'verse' }
+      }
+    }
   })
 }
 ```

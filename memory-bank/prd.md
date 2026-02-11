@@ -94,7 +94,7 @@ A lean prototype that proves GPT‑5 Realtime can (a) start a voice session from
   "session": {
     "type": "realtime",
     "instructions": "Be concise. If the user sends an image, describe key elements first.",
-    "output_modalities": ["text", "audio"],
+    "output_modalities": ["audio"],
     "audio": {
       "input": { "turn_detection": { "type": "semantic_vad" } },
       "output": { "voice": "verse" }
@@ -135,8 +135,7 @@ A lean prototype that proves GPT‑5 Realtime can (a) start a voice session from
 
 ```json
 {
-  "type": "response.create",
-  "response": { "output_modalities": ["text"] }
+  "type": "response.create"
 }
 ```
 
@@ -232,11 +231,11 @@ If we were to use WebSockets instead of WebRTC from the browser, audio would be 
 
 5. Server: `/api/realtime/session`
 
-   * Accept SDP offer (text/plain), attach session config (voice, modalities), POST to OpenAI `/v1/realtime/calls`, return SDP answer
+   * Accept SDP offer (`application/sdp`), attach session config (output_modalities + audio), POST to OpenAI `/v1/realtime/calls`, return SDP answer
    * Optional: alternate path to mint client secret via `/v1/realtime/client_secrets`
 6. Mic control
 
-   * Start: `getUserMedia({audio:true})`, `pc.addTrack(track)`
+   * Start: `getUserMedia({audio:true})`, `sender.replaceTrack(track)`
    * Stop: stop track; if generating, send `response.cancel`
 7. Handle server events
 

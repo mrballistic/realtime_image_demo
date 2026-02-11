@@ -35,9 +35,6 @@ export function useRealtime(): UseRealtimeResult {
   const eventHandlers = useRef<Map<string, Set<EventHandler>>>(new Map());
   const localStreamRef = useRef<MediaStream | null>(null);
   const audioElementRef = useRef<HTMLAudioElement | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const audioQueueRef = useRef<Int16Array[]>([]);
-  const isPlayingRef = useRef(false);
   const activeResponseRef = useRef<string | null>(null); // Track active response ID
 
   // Event emitter functions
@@ -70,72 +67,6 @@ export function useRealtime(): UseRealtimeResult {
       });
     }
   }, []);
-
-  // Play queued audio chunks
-  const playAudioQueue = useCallback(async () => {
-    if (isPlayingRef.current || audioQueueRef.current.length === 0) {
-      return;
-    }
-
-    isPlayingRef.current = true;
-    const audioContext = audioContextRef.current!;
-
-    while (audioQueueRef.current.length > 0) {
-      const pcm16 = audioQueueRef.current.shift()!;
-
-      // Convert PCM16 to Float32 for Web Audio API
-      const float32 = new Float32Array(pcm16.length);
-      for (let i = 0; i < pcm16.length; i++) {
-        float32[i] = pcm16[i] / 32768.0; // Normalize to [-1, 1]
-      }
-
-      // Create audio buffer (24kHz sample rate for Realtime API)
-      const audioBuffer = audioContext.createBuffer(1, float32.length, 24000);
-      audioBuffer.copyToChannel(float32, 0);
-
-      // Play the buffer
-      const source = audioContext.createBufferSource();
-      source.buffer = audioBuffer;
-      source.connect(audioContext.destination);
-      
-      await new Promise<void>((resolve) => {
-        source.onended = () => resolve();
-        source.start();
-      });
-    }
-
-    isPlayingRef.current = false;
-  }, []);
-
-  // Audio playback function
-  const playAudioDelta = useCallback((base64Audio: string) => {
-    try {
-      // Initialize AudioContext if needed
-      if (!audioContextRef.current) {
-        // @ts-expect-error - webkitAudioContext for Safari compatibility
-        audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
-        console.log('🎵 AudioContext initialized');
-      }
-
-      // Decode base64 to binary
-      const binaryString = atob(base64Audio);
-      const bytes = new Uint8Array(binaryString.length);
-      for (let i = 0; i < binaryString.length; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
-      }
-
-      // Convert to Int16Array (PCM16)
-      const pcm16 = new Int16Array(bytes.buffer);
-      audioQueueRef.current.push(pcm16);
-
-      // Start playback if not already playing
-      if (!isPlayingRef.current) {
-        playAudioQueue();
-      }
-    } catch (error) {
-      console.error('Failed to decode audio delta:', error);
-    }
-  }, [playAudioQueue]);
 
   // Send event through DataChannel
   const send = useCallback(
@@ -365,23 +296,27 @@ export function useRealtime(): UseRealtimeResult {
           const sessionConfig = {
             type: 'session.update',
             session: {
-              modalities: ['audio', 'text'], // Order matters: audio first for voice responses
+              type: 'realtime',
               instructions:
                 'You are a helpful AI assistant. Be concise and friendly. When shown an image, describe the key elements first.',
-              voice: 'alloy',
-              input_audio_format: 'pcm16',
-              output_audio_format: 'pcm16',
-              input_audio_transcription: {
-                model: 'whisper-1',
+              output_modalities: ['audio'],
+              audio: {
+                input: {
+                  format: { type: 'audio/pcm', rate: 24000 },
+                  transcription: { model: 'whisper-1' },
+                  turn_detection: {
+                    type: 'server_vad',
+                    threshold: 0.5,
+                    prefix_padding_ms: 300,
+                    silence_duration_ms: 500,
+                    create_response: true,
+                  },
+                },
+                output: {
+                  format: { type: 'audio/pcm', rate: 24000 },
+                  voice: 'alloy',
+                },
               },
-              turn_detection: {
-                type: 'server_vad',
-                threshold: 0.5,
-                prefix_padding_ms: 300,
-                silence_duration_ms: 500,
-                create_response: true,
-              },
-              temperature: 0.8,
             },
           };
 
@@ -399,17 +334,9 @@ export function useRealtime(): UseRealtimeResult {
             const data = JSON.parse(event.data) as RealtimeEvent;
             console.log('Received event:', data.type, data);
             
-            // Log ALL events to find missing audio data
-            if (data.type.includes('audio')) {
-              console.log('🎵 AUDIO EVENT:', data.type, JSON.stringify(data, null, 2));
-            }
-            
-            // Clear audio queue when output is cleared or response cancelled
-            if (data.type === 'output_audio_buffer.cleared' || data.type === 'response.cancelled') {
-              console.log('🗑️ Clearing audio queue');
-              audioQueueRef.current = [];
-              isPlayingRef.current = false;
-              activeResponseRef.current = null; // Clear active response on cancel
+            // Clear active response when cancelled
+            if (data.type === 'response.cancelled') {
+              activeResponseRef.current = null;
             }
             
             // Log errors with full details
@@ -435,29 +362,12 @@ export function useRealtime(): UseRealtimeResult {
               console.log('📝 CONTENT PART ADDED:', JSON.stringify(data, null, 2));
             }
             
-            if (data.type === 'response.audio.delta') {
-              const delta = (data as Record<string, unknown>).delta as string;
-              console.log('🔊 AUDIO DELTA received, length:', delta?.length || 0);
-              
-              // Play the audio delta
-              if (delta) {
-                playAudioDelta(delta);
-              }
-            }
-            
-            // Also handle buffered audio from output_audio_buffer
-            if (data.type === 'output_audio_buffer.audio_added') {
-              const delta = (data as Record<string, unknown>).audio as string;
-              console.log('🔊 OUTPUT AUDIO BUFFER received, length:', delta?.length || 0);
-              
-              // Play the buffered audio
-              if (delta) {
-                playAudioDelta(delta);
-              }
-            }
-            
-            if (data.type === 'response.text.delta') {
+            if (data.type === 'response.output_text.delta') {
               console.log('📄 TEXT DELTA:', (data as Record<string, unknown>).delta);
+            }
+
+            if (data.type === 'response.output_audio_transcript.delta') {
+              console.log('📝 AUDIO TRANSCRIPT DELTA:', (data as Record<string, unknown>).delta);
             }
             
             // Log response.done with full details to debug audio output
@@ -474,7 +384,12 @@ export function useRealtime(): UseRealtimeResult {
               } else {
                 const output = resp.output as unknown[];
                 console.log('Response output items:', output?.length || 0);
-                console.log('Response modalities:', resp.modalities);
+                const outputModalities =
+                  (resp as Record<string, unknown>).output_modalities ??
+                  (resp as Record<string, unknown>).modalities;
+                if (outputModalities) {
+                  console.log('Response output modalities:', outputModalities);
+                }
               }
             }
             
@@ -518,7 +433,7 @@ export function useRealtime(): UseRealtimeResult {
         // Exchange SDP with OpenAI via our server
         const response = await fetch('/api/realtime/session', {
           method: 'POST',
-          headers: { 'Content-Type': 'text/plain' },
+          headers: { 'Content-Type': 'application/sdp' },
           body: offer.sdp,
         });
 

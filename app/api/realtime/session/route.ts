@@ -22,15 +22,27 @@ export async function POST(request: NextRequest) {
     console.log('Received SDP offer length:', offerSDP.length);
     console.log('SDP offer preview:', offerSDP.substring(0, 200));
 
-    // Exchange SDP with OpenAI Realtime API
-    // Try the versioned model instead of the alias
-    const response = await fetch('https://api.openai.com/v1/realtime?model=gpt-realtime', {
+    // Exchange SDP with OpenAI Realtime API (unified interface)
+    const sessionConfig = {
+      type: 'realtime',
+      model: 'gpt-realtime',
+      audio: {
+        output: {
+          voice: 'alloy',
+        },
+      },
+    };
+
+    const formData = new FormData();
+    formData.set('sdp', offerSDP);
+    formData.set('session', JSON.stringify(sessionConfig));
+
+    const response = await fetch('https://api.openai.com/v1/realtime/calls', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/sdp',
       },
-      body: offerSDP,
+      body: formData,
     });
 
     if (!response.ok) {

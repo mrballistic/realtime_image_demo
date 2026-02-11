@@ -165,9 +165,6 @@ export const ControlPane = forwardRef<ControlPaneRef, ControlPaneProps>(
       // Request response with audio
       send({
         type: 'response.create',
-        response: {
-          modalities: ['text', 'audio'],
-        },
       });
 
       setNotification('Screenshot sent! AI is analyzing...');
@@ -284,11 +281,12 @@ export const ControlPane = forwardRef<ControlPaneRef, ControlPaneProps>(
       'response.created',
       'response.output_item.added',
       'response.content_part.added',
-      'response.audio_transcript.delta',
-      'response.audio_transcript.done',
-      'response.audio.delta',
-      'response.audio.done',
-      'response.text.delta',
+      'response.output_audio_transcript.delta',
+      'response.output_audio_transcript.done',
+      'response.output_audio.delta',
+      'response.output_audio.done',
+      'response.output_text.delta',
+      'response.output_text.done',
       'response.done',
       'error',
     ];

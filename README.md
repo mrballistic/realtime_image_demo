@@ -104,11 +104,18 @@ npm run dev
 ### Session Configuration
 ```typescript
 {
-  modalities: ["audio", "text"],
-  voice: "alloy",
-  input_audio_format: "pcm16",
-  output_audio_format: "pcm16",
-  turn_detection: { type: "server_vad" }
+  type: "realtime",
+  output_modalities: ["audio"],
+  audio: {
+    input: {
+      format: { type: "audio/pcm", rate: 24000 },
+      turn_detection: { type: "server_vad" }
+    },
+    output: {
+      format: { type: "audio/pcm", rate: 24000 },
+      voice: "alloy"
+    }
+  }
 }
 ```
 
@@ -125,7 +132,7 @@ npm run dev
 **No audio output?**
 - Audio requires user interaction - click mic or screen share button first
 - Check browser audio permissions
-- Verify `modalities: ["audio", "text"]` order (audio first)
+ - Confirm `output_modalities` is set to `["audio"]` (only one output modality is supported)
 
 **Connection fails?**
 - Verify OPENAI_API_KEY is set correctly
