@@ -16,7 +16,7 @@ import ScreenShareIcon from '@mui/icons-material/ScreenShare';
 import StopScreenShareIcon from '@mui/icons-material/StopScreenShare';
 import { useRealtime } from '@/hooks/useRealtime';
 import { useEffect, useState, forwardRef, useImperativeHandle } from 'react';
-import { captureScreenshot, optimizeImage, estimateDataUrlBytes } from '@/lib/screenshot';
+import { captureScreenshot, optimizeImage } from '@/lib/screenshot';
 
 interface Event {
   type: string;
@@ -142,19 +142,14 @@ export const ControlPane = forwardRef<ControlPaneRef, ControlPaneProps>(
       }
       
       // Optimize image size to fit DataChannel limits
-      const maxMessageSize = maxDataChannelMessageSize ?? 64 * 1024;
-      const maxImageBytes = Math.max(32 * 1024, Math.floor(maxMessageSize * 0.6));
-      const optimizedImage = await optimizeImage(screenshot, maxImageBytes);
+      const maxMessageSize =
+        typeof maxDataChannelMessageSize === 'number' &&
+        Number.isFinite(maxDataChannelMessageSize) &&
+        maxDataChannelMessageSize > 0
+          ? maxDataChannelMessageSize
+          : 16 * 1024;
 
-      if (estimateDataUrlBytes(optimizedImage) > maxImageBytes) {
-        setNotification(
-          'Screenshot too large to send over realtime channel. Try sharing a smaller window.'
-        );
-        return;
-      }
-
-      // Send to OpenAI via conversation.item.create
-      send({
+      const buildScreenshotEvent = (imageUrl: string) => ({
         type: 'conversation.item.create',
         item: {
           type: 'message',
@@ -166,11 +161,35 @@ export const ControlPane = forwardRef<ControlPaneRef, ControlPaneProps>(
             },
             {
               type: 'input_image',
-              image_url: optimizedImage,
+              image_url: imageUrl,
             },
           ],
         },
       });
+
+      let maxImageBytes = Math.max(8 * 1024, Math.floor(maxMessageSize * 0.45));
+      let optimizedImage = await optimizeImage(screenshot, maxImageBytes);
+      let event = buildScreenshotEvent(optimizedImage);
+      let payloadBytes = new TextEncoder().encode(JSON.stringify(event)).length;
+      let attempts = 0;
+
+      while (payloadBytes > maxMessageSize && maxImageBytes > 8 * 1024 && attempts < 6) {
+        maxImageBytes = Math.max(8 * 1024, Math.floor(maxImageBytes * 0.7));
+        optimizedImage = await optimizeImage(screenshot, maxImageBytes);
+        event = buildScreenshotEvent(optimizedImage);
+        payloadBytes = new TextEncoder().encode(JSON.stringify(event)).length;
+        attempts += 1;
+      }
+
+      if (payloadBytes > maxMessageSize) {
+        setNotification(
+          'Screenshot too large to send over realtime channel. Try sharing a smaller window.'
+        );
+        return;
+      }
+
+      // Send to OpenAI via conversation.item.create
+      send(event);
 
       // Request response with audio
       send({
